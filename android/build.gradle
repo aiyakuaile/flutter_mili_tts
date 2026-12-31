@@ -1,0 +1,127 @@
+// flutter_mili_tts Android build: downloads the prebuilt libmili_tts.so for
+// arm64-v8a (devices/TV) and x86_64 (emulators) from this repository's
+// GitHub Release at build time and verifies each against the release
+// SHA256SUMS. Fails loudly on any download/verify error.
+group = "com.aiyakuaile.flutter_mili_tts"
+version = "1.0"
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath("com.android.tools.build:gradle:8.7.3")
+    }
+}
+
+rootProject.allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+apply plugin: "com.android.library"
+
+// Prebuilt download location. Must NOT use project.buildDir: Flutter apps
+// redirect every subproject's buildDir into the app build folder, so a
+// sourceSets path relative to this project would point somewhere else and
+// the .so/assets would silently not be packaged. Anchor both the download
+// task and the sourceSets to the same absolute path under this project.
+def prebuiltDir = new File(project.projectDir, "build/prebuilt")
+
+android {
+    namespace = "com.aiyakuaile.flutter_mili_tts"
+    compileSdk = 35
+
+    defaultConfig {
+        minSdk = 24
+        ndk {
+            abiFilters "arm64-v8a", "x86_64"
+        }
+    }
+
+    sourceSets {
+        main {
+            jniLibs.srcDirs = [new File(prebuiltDir, "jniLibs")]
+        }
+    }
+}
+
+def prebuiltVersion = new File(project.projectDir, "../prebuilt_version.txt").text.trim()
+def releaseBase = "https://github.com/aiyakuaile/flutter_mili_tts/releases/download/v${prebuiltVersion}"
+// ABI -> release asset suffix
+def abiAssets = ["arm64-v8a": "android-arm64", "x86_64": "android-x86_64"]
+def soFiles = abiAssets.keySet().collect {
+    new File(prebuiltDir, "jniLibs/${it}/libmili_tts.so")
+}
+
+tasks.register("fetchMiliTtsPrebuilt") {
+    description = "Download and verify the prebuilt mili-tts native libraries"
+    outputs.files(soFiles)
+    doLast {
+        prebuiltDir.mkdirs()
+        def sums = new File(prebuiltDir, "SHA256SUMS")
+        try {
+            new URL("${releaseBase}/SHA256SUMS").withInputStream { input ->
+                sums.withOutputStream { out -> out << input }
+            }
+        } catch (Exception e) {
+            throw new GradleException(
+                "flutter_mili_tts: failed to download ${releaseBase}/SHA256SUMS. " +
+                "Check network access and that release v${prebuiltVersion} exists. Cause: ${e.message}", e)
+        }
+        def expectedByAsset = [:]
+        sums.eachLine { line ->
+            def parts = line.trim().split(/\s+/)
+            if (parts.length >= 2) {
+                expectedByAsset[parts[1].replace("*", "")] = parts[0].toLowerCase()
+            }
+        }
+        abiAssets.each { abi, suffix ->
+            def assetName = "flutter_mili_tts-${prebuiltVersion}-${suffix}.tar.gz"
+            def soFile = new File(prebuiltDir, "jniLibs/${abi}/libmili_tts.so")
+            if (soFile.exists()) {
+                return
+            }
+            def tarball = new File(prebuiltDir, assetName)
+            try {
+                new URL("${releaseBase}/${assetName}").withInputStream { input ->
+                    tarball.withOutputStream { out -> out << input }
+                }
+            } catch (Exception e) {
+                throw new GradleException(
+                    "flutter_mili_tts: failed to download prebuilt library from ${releaseBase}/${assetName}. " +
+                    "Check network access and that release v${prebuiltVersion} exists. Cause: ${e.message}", e)
+            }
+            def expected = expectedByAsset[assetName]
+            if (expected == null) {
+                throw new GradleException("flutter_mili_tts: ${assetName} not listed in release SHA256SUMS")
+            }
+            def digest = java.security.MessageDigest.getInstance("SHA-256")
+            tarball.withInputStream { input ->
+                byte[] buf = new byte[8192]
+                int n
+                while ((n = input.read(buf)) > 0) digest.update(buf, 0, n)
+            }
+            def actual = digest.digest().collect { String.format("%02x", it) }.join()
+            if (actual != expected) {
+                tarball.delete()
+                throw new GradleException(
+                    "flutter_mili_tts: SHA256 mismatch for ${assetName} (expected ${expected}, got ${actual})")
+            }
+            def extractDir = new File(prebuiltDir, "extract-${abi}")
+            extractDir.mkdirs()
+            ant.untar(src: tarball, dest: extractDir, compression: "gzip")
+            def srcSo = new File(extractDir, "libmili_tts.so")
+            if (!srcSo.exists()) {
+                throw new GradleException("flutter_mili_tts: libmili_tts.so missing in ${assetName}")
+            }
+            soFile.parentFile.mkdirs()
+            soFile.bytes = srcSo.bytes
+        }
+    }
+}
+
+tasks.named("preBuild").configure { dependsOn("fetchMiliTtsPrebuilt") }

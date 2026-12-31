@@ -1,0 +1,13 @@
+flutter_mili_tts
+Copyright 2026 aiyakuaile
+
+This plugin packages the mili-tts Mandarin speech synthesis engine:
+
+- kevinzhow/mili-tts (zh_frontend, mili-yomi-zh, voice models)
+  https://github.com/kevinzhow/mili-tts — Apache License 2.0
+- kevinzhow/chibi_tts_flutter (chibi-core, chibi-tts, chibi_tts_ffi)
+  https://github.com/kevinzhow/chibi_tts_flutter — Apache License 2.0
+
+Model files are not included in this repository or its releases;
+apps download them at runtime from kevinzhow/mili-tts on
+Hugging Face (Apache-2.0, commercial use allowed).

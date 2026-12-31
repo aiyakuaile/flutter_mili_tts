@@ -1,0 +1,13 @@
+.DS_Store
+.dart_tool/
+.packages
+build/
+pubspec.lock
+*.iml
+.idea/
+android/build/
+ios/Frameworks/
+macos/Frameworks/
+web/native/target/
+web/native/Cargo.lock
+example/build/

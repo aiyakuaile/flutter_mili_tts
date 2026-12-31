@@ -1,0 +1,317 @@
+name: Build prebuilt native libraries
+
+# Heavy native builds run only on version tags or manual dispatch.
+# Normal pushes run the lightweight analyze workflow instead.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (without leading v), e.g. 0.1.0"
+        required: true
+      platform:
+        description: "Single platform to build for debugging, or all"
+        required: false
+        default: all
+
+permissions:
+  contents: write
+
+env:
+  # Pinned upstream engine: kevinzhow/chibi_tts_flutter (pure-Rust
+  # chibi-core/chibi-tts + zh_frontend from kevinzhow/mili-tts, which
+  # its Cargo.toml pins itself). Bump deliberately, re-run this
+  # workflow, update prebuilt_version.txt to the new release version.
+  CHIBI_REPO: kevinzhow/chibi_tts_flutter
+  CHIBI_REF: b2c0c09585d9dff53b585b6dfb749e79d5bb0f27
+  # The upstream rust-toolchain.toml pins a specific toolchain and a
+  # long target list; stable is what we verify against.
+  RUSTUP_TOOLCHAIN: stable
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == matrix.platform
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android-arm64
+            os: ubuntu-latest
+            target: aarch64-linux-android
+          - platform: android-x86_64
+            os: ubuntu-latest
+            target: x86_64-linux-android
+          # One Apple job builds every slice and packages both the ios
+          # and macos tarballs: two macOS jobs queue behind each other.
+          - platform: apple
+            os: macos-latest
+          - platform: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - platform: windows-arm64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+          - platform: linux-x64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - platform: linux-arm64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - platform: web
+            os: ubuntu-latest
+            target: wasm32-unknown-unknown
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Rust stable
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          if [ -n "${{ matrix.target }}" ]; then
+            rustup target add ${{ matrix.target }}
+          fi
+
+      - name: Clone pinned engine
+        if: matrix.platform != 'web'
+        shell: bash
+        run: |
+          git clone --filter=blob:none https://github.com/${CHIBI_REPO}.git engine-upstream
+          cd engine-upstream
+          git checkout ${CHIBI_REF}
+
+      # ---------- Android (cargo-ndk) ----------
+      - name: Set up Android NDK
+        if: startsWith(matrix.platform, 'android-')
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r27
+
+      - name: Build Android (${{ matrix.platform }})
+        if: startsWith(matrix.platform, 'android-')
+        shell: bash
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          cargo install cargo-ndk --locked
+          cd engine-upstream/rust
+          set -o pipefail
+          { cargo ndk -t ${{ matrix.target }} build --release -p chibi_tts_ffi; } 2>&1 | tee "$GITHUB_WORKSPACE/build.log" || {
+            msg=$( { grep -iE "^error|error\[|panicked" "$GITHUB_WORKSPACE/build.log" | tail -n 40; tail -n 5 "$GITHUB_WORKSPACE/build.log"; } )
+            msg=${msg//%/%25}; msg=${msg//$'\n'/%0A}; echo "::error::$msg"
+            exit 1
+          }
+          mkdir -p "$GITHUB_WORKSPACE/pkg"
+          cp "target/${{ matrix.target }}/release/libchibi_tts_ffi.so" "$GITHUB_WORKSPACE/pkg/libmili_tts.so"
+          cp "$GITHUB_WORKSPACE/engine-upstream/LICENSE" "$GITHUB_WORKSPACE/engine-upstream/NOTICE" "$GITHUB_WORKSPACE/pkg/" 2>/dev/null || true
+          test -f "$GITHUB_WORKSPACE/pkg/libmili_tts.so" || { echo "::error::libmili_tts.so not produced"; exit 1; }
+
+      # ---------- Apple (xcframework of dynamic frameworks) ----------
+      - name: Build Apple (ios + ios-sim + macos)
+        if: matrix.platform == 'apple'
+        shell: bash
+        run: |
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
+          cd engine-upstream/rust
+          set -o pipefail
+          for target in aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin; do
+            { cargo build --release -p chibi_tts_ffi --target "$target"; } 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log" || {
+              msg=$( { grep -iE "^error|error\[|panicked" "$GITHUB_WORKSPACE/build.log" | tail -n 40; tail -n 5 "$GITHUB_WORKSPACE/build.log"; } )
+              msg=${msg//%/%25}; msg=${msg//$'\n'/%0A}; echo "::error::$msg"
+              exit 1
+            }
+          done
+          # Wrap each cdylib in a minimal dynamic framework bundle.
+          make_framework() {
+            target="$1"; minos_key="$2"; minos="$3"
+            fw="$GITHUB_WORKSPACE/fw-$target/MiliTts.framework"
+            mkdir -p "$fw"
+            cp "target/$target/release/libchibi_tts_ffi.dylib" "$fw/MiliTts"
+            install_name_tool -id "@rpath/MiliTts.framework/MiliTts" "$fw/MiliTts"
+            cat > "$fw/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleExecutable</key><string>MiliTts</string>
+            <key>CFBundleIdentifier</key><string>com.aiyakuaile.flutter_mili_tts</string>
+            <key>CFBundleName</key><string>MiliTts</string>
+            <key>CFBundlePackageType</key><string>FMWK</string>
+            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>$minos_key</key><string>$minos</string>
+          </dict></plist>
+          PLIST
+          }
+          make_framework aarch64-apple-ios MinimumOSVersion 16.0
+          make_framework aarch64-apple-ios-sim MinimumOSVersion 16.0
+          make_framework aarch64-apple-darwin LSMinimumSystemVersion 13.0
+          mkdir -p "$GITHUB_WORKSPACE/pkg"
+          xcodebuild -create-xcframework \
+            -framework "$GITHUB_WORKSPACE/fw-aarch64-apple-ios/MiliTts.framework" \
+            -framework "$GITHUB_WORKSPACE/fw-aarch64-apple-ios-sim/MiliTts.framework" \
+            -framework "$GITHUB_WORKSPACE/fw-aarch64-apple-darwin/MiliTts.framework" \
+            -output "$GITHUB_WORKSPACE/pkg/MiliTts.xcframework"
+          cp "$GITHUB_WORKSPACE/engine-upstream/LICENSE" "$GITHUB_WORKSPACE/engine-upstream/NOTICE" "$GITHUB_WORKSPACE/pkg/" 2>/dev/null || true
+          test -d "$GITHUB_WORKSPACE/pkg/MiliTts.xcframework" || { echo "::error::MiliTts.xcframework not produced"; exit 1; }
+
+      # ---------- Windows / Linux (native cargo) ----------
+      - name: Build Windows (${{ matrix.platform }})
+        if: startsWith(matrix.platform, 'windows-')
+        shell: bash
+        run: |
+          cd engine-upstream/rust
+          set -o pipefail
+          { cargo build --release -p chibi_tts_ffi --target ${{ matrix.target }}; } 2>&1 | tee "$GITHUB_WORKSPACE/build.log" || {
+            msg=$( { grep -iE "^error|error\[|panicked" "$GITHUB_WORKSPACE/build.log" | tail -n 40; tail -n 5 "$GITHUB_WORKSPACE/build.log"; } )
+            msg=${msg//%/%25}; msg=${msg//$'\n'/%0A}; echo "::error::$msg"
+            exit 1
+          }
+          mkdir -p "$GITHUB_WORKSPACE/pkg"
+          cp "target/${{ matrix.target }}/release/chibi_tts_ffi.dll" "$GITHUB_WORKSPACE/pkg/mili_tts.dll"
+          cp "$GITHUB_WORKSPACE/engine-upstream/LICENSE" "$GITHUB_WORKSPACE/engine-upstream/NOTICE" "$GITHUB_WORKSPACE/pkg/" 2>/dev/null || true
+          test -f "$GITHUB_WORKSPACE/pkg/mili_tts.dll" || { echo "::error::mili_tts.dll not produced"; exit 1; }
+
+      - name: Build Linux (${{ matrix.platform }})
+        if: startsWith(matrix.platform, 'linux-')
+        shell: bash
+        run: |
+          cd engine-upstream/rust
+          set -o pipefail
+          { cargo build --release -p chibi_tts_ffi --target ${{ matrix.target }}; } 2>&1 | tee "$GITHUB_WORKSPACE/build.log" || {
+            msg=$( { grep -iE "^error|error\[|panicked" "$GITHUB_WORKSPACE/build.log" | tail -n 40; tail -n 5 "$GITHUB_WORKSPACE/build.log"; } )
+            msg=${msg//%/%25}; msg=${msg//$'\n'/%0A}; echo "::error::$msg"
+            exit 1
+          }
+          mkdir -p "$GITHUB_WORKSPACE/pkg"
+          cp "target/${{ matrix.target }}/release/libchibi_tts_ffi.so" "$GITHUB_WORKSPACE/pkg/libmili_tts.so"
+          cp "$GITHUB_WORKSPACE/engine-upstream/LICENSE" "$GITHUB_WORKSPACE/engine-upstream/NOTICE" "$GITHUB_WORKSPACE/pkg/" 2>/dev/null || true
+          test -f "$GITHUB_WORKSPACE/pkg/libmili_tts.so" || { echo "::error::libmili_tts.so not produced"; exit 1; }
+
+      # ---------- Web (WASM via wasm-bindgen) ----------
+      - name: Build Web (WASM)
+        if: matrix.platform == 'web'
+        shell: bash
+        run: |
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          cd web/native
+          set -o pipefail
+          { cargo build --release --target wasm32-unknown-unknown; } 2>&1 | tee "$GITHUB_WORKSPACE/build.log" || {
+            msg=$( { grep -iE "^error|error\[|panicked" "$GITHUB_WORKSPACE/build.log" | tail -n 40; tail -n 5 "$GITHUB_WORKSPACE/build.log"; } )
+            msg=${msg//%/%25}; msg=${msg//$'\n'/%0A}; echo "::error::$msg"
+            exit 1
+          }
+          mkdir -p "$GITHUB_WORKSPACE/pkg"
+          wasm-bindgen --target web --out-dir "$GITHUB_WORKSPACE/pkg" \
+            target/wasm32-unknown-unknown/release/mili_tts_web.wasm
+          for f in mili_tts_web.js mili_tts_web_bg.wasm; do
+            test -f "$GITHUB_WORKSPACE/pkg/$f" || { echo "::error::$f not produced"; exit 1; }
+          done
+
+      - name: Package tarball
+        shell: bash
+        run: |
+          # Relative paths only: on Windows $GITHUB_WORKSPACE contains a
+          # drive-letter colon, which tar reads as a remote host.
+          cd pkg
+          if [ "${{ matrix.platform }}" = "apple" ]; then
+            # Same all-slice xcframework serves both podspecs.
+            tar -czf "../flutter_mili_tts-${{ steps.ver.outputs.version }}-ios.tar.gz" .
+            tar -czf "../flutter_mili_tts-${{ steps.ver.outputs.version }}-macos.tar.gz" .
+          else
+            tar -czf "../flutter_mili_tts-${{ steps.ver.outputs.version }}-${{ matrix.platform }}.tar.gz" .
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flutter_mili_tts-${{ matrix.platform }}
+          path: flutter_mili_tts-*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Extract web assets for direct browser loading
+        shell: bash
+        run: |
+          web_tar=$(ls flutter_mili_tts-*-web.tar.gz)
+          mkdir -p web-extract
+          tar -xzf "$web_tar" -C web-extract
+          cp web-extract/mili_tts_web.js web-extract/mili_tts_web_bg.wasm .
+
+      - name: Checksums
+        shell: bash
+        run: |
+          sha256sum flutter_mili_tts-*.tar.gz mili_tts_web.js mili_tts_web_bg.wasm > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: flutter_mili_tts v${{ steps.ver.outputs.version }}
+          body: |
+            Prebuilt mili-tts native libraries (engine kevinzhow/chibi_tts_flutter @ ${{ env.CHIBI_REF }}).
+            Downloaded automatically at app build time by the plugin's platform build scripts.
+            Model files are NOT included; apps download them at runtime.
+          files: |
+            flutter_mili_tts-*.tar.gz
+            mili_tts_web.js
+            mili_tts_web_bg.wasm
+            SHA256SUMS
+
+      # Release assets send no CORS headers, so browsers cannot fetch
+      # the WASM engine from them. Mirror the engine files to GitHub
+      # Pages (Access-Control-Allow-Origin: *) under v<version>/; the
+      # plugin's default engineBaseUrl points there. Pages must be
+      # enabled once in repo Settings > Pages (source: gh-pages branch).
+      - name: Mirror web engine to GitHub Pages
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${{ steps.ver.outputs.version }}"
+          git clone --depth 1 --branch gh-pages \
+            "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" pages \
+            || git init -b gh-pages pages
+          mkdir -p "pages/v${version}"
+          cp mili_tts_web.js mili_tts_web_bg.wasm "pages/v${version}/"
+          cd pages
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Mirror web engine v${version} for CORS-enabled download" || exit 0
+          git remote add origin \
+            "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" 2>/dev/null || true
+          git push origin gh-pages
