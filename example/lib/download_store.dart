@@ -1,0 +1,146 @@
+// Single source of truth for example download state.
+//
+// Both pages (演示 / 下载) listen to this store; every transition
+// (init check, download start, progress, complete, failure,
+// download-all start/finish) notifies, so the demo page banner and
+// voice chips flip the moment a download finishes — no app refresh,
+// no stale booleans cached in a page State.
+import 'package:flutter/foundation.dart';
+
+import 'model_defs.dart';
+
+typedef CheckFileFn = Future<bool> Function(RemoteFile file);
+typedef DownloadFileFn = Future<void> Function(
+    RemoteFile file, DlProgressCallback onProgress);
+
+enum FileDownloadStatus { unknown, notDownloaded, downloading, downloaded, failed }
+
+class FileDownloadState {
+  FileDownloadStatus status = FileDownloadStatus.unknown;
+  double progress = 0;
+  String? note;
+  String? error;
+
+  bool get downloaded => status == FileDownloadStatus.downloaded;
+  bool get downloading => status == FileDownloadStatus.downloading;
+}
+
+class DownloadStore extends ChangeNotifier {
+  DownloadStore({required this.checkFile, required this.downloadFile});
+
+  final CheckFileFn checkFile;
+  final DownloadFileFn downloadFile;
+
+  final Map<String, FileDownloadState> _states = {
+    for (final f in modelFiles) f.localName: FileDownloadState(),
+  };
+
+  bool _initialized = false;
+  bool _downloadingAll = false;
+  String? _summary;
+  DateTime _lastProgressNotify = DateTime.fromMillisecondsSinceEpoch(0);
+
+  bool get initialized => _initialized;
+  bool get downloadingAll => _downloadingAll;
+
+  /// Honest download-all summary: null until a run finishes.
+  String? get summary => _summary;
+
+  FileDownloadState stateOf(RemoteFile f) => _states[f.localName]!;
+  bool isDownloaded(RemoteFile f) => stateOf(f).downloaded;
+  bool get anyDownloading => _states.values.any((s) => s.downloading);
+  bool get allDownloaded => modelFiles.every(isDownloaded);
+
+  /// Synthesis-ready for [voice]: that voice plus the yomi model.
+  bool readyFor(RemoteFile voice) =>
+      isDownloaded(voice) && isDownloaded(yomiFile);
+
+  /// Startup check (disk / web Cache API). Never overwrites a state
+  /// a download already settled while the check was in flight.
+  Future<void> init() async {
+    for (final f in modelFiles) {
+      final state = stateOf(f);
+      if (state.status != FileDownloadStatus.unknown) continue;
+      bool ok;
+      try {
+        ok = await checkFile(f);
+      } catch (_) {
+        ok = false;
+      }
+      // A download may have started/finished during the await.
+      if (state.status != FileDownloadStatus.unknown) continue;
+      state.status = ok
+          ? FileDownloadStatus.downloaded
+          : FileDownloadStatus.notDownloaded;
+      state.progress = ok ? 1 : 0;
+      notifyListeners();
+    }
+    _initialized = true;
+    notifyListeners();
+  }
+
+  void _onProgress(RemoteFile f, DlProgress p) {
+    final state = stateOf(f);
+    if (p.fraction > state.progress) state.progress = p.fraction;
+    state.note = p.note;
+    final now = DateTime.now();
+    if (now.difference(_lastProgressNotify).inMilliseconds >= 120 ||
+        p.fraction >= 1) {
+      _lastProgressNotify = now;
+      notifyListeners();
+    }
+  }
+
+  /// Download one file. Returns true when the file is downloaded
+  /// (already was, or just finished), false on failure. The error
+  /// stays on this file's row only.
+  Future<bool> download(RemoteFile f) async {
+    final state = stateOf(f);
+    if (state.downloaded) return true;
+    if (state.downloading) return false;
+    state.status = FileDownloadStatus.downloading;
+    state.error = null;
+    state.progress = 0;
+    state.note = '下载中…';
+    notifyListeners();
+    try {
+      await downloadFile(f, (p) => _onProgress(f, p));
+      state.status = FileDownloadStatus.downloaded;
+      state.progress = 1;
+      state.note = '已下载，校验通过';
+      state.error = null;
+      return true;
+    } catch (e) {
+      state.status = FileDownloadStatus.failed;
+      state.error = '$e';
+      return false;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  /// Download every not-yet-downloaded file, sequentially, each with
+  /// its own row progress. A failure does not silently skip the rest:
+  /// every remaining file is still attempted, failures are collected
+  /// and reported in [summary] and on their own rows.
+  Future<void> downloadAll() async {
+    if (_downloadingAll) return;
+    _downloadingAll = true;
+    _summary = null;
+    notifyListeners();
+    final failed = <String>[];
+    try {
+      for (final f in modelFiles) {
+        if (isDownloaded(f)) continue;
+        final ok = await download(f);
+        if (!ok && !isDownloaded(f)) failed.add(f.displayName);
+      }
+      _summary = failed.isEmpty
+          ? '全部下载完成，校验通过'
+          : '下载未完成，失败：${failed.join('、')}（其余文件已处理，可点各行重试）';
+    } finally {
+      _downloadingAll = false;
+      notifyListeners();
+    }
+  }
+}
