@@ -303,9 +303,10 @@ class ExampleFiles {
 
   /// Opens the given voice on the plugin worker isolate: model load
   /// never blocks the UI.
-  Future<MiliTts> openTts(RemoteFile voice) => MiliTts.open(
+  Future<MiliTts> openTts(RemoteFile voice, RemoteFile? yomi) =>
+      MiliTts.open(
         voiceModelPath: '$modelDir/${voice.localName}',
-        yomiModelPath: '$modelDir/$miliYomiFileName',
+        yomiModelPath: yomi == null ? null : '$modelDir/${yomi.localName}',
       );
 
   String pathOf(RemoteFile f) => '$modelDir/${f.localName}';
