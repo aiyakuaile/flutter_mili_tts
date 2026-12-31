@@ -37,7 +37,7 @@ import 'package:flutter_mili_tts/flutter_mili_tts.dart';
 
 final tts = await MiliTts.open(
   voiceModelPath: '/path/to/mili-tts-zh-suqing-q8_0.gguf',
-  yomiModelPath: '/path/to/mili-yomi-zh-q4_1.gguf', // 可选，强烈建议
+  yomiModelPath: '/path/to/mili-yomi-zh-q8_0.gguf', // 可选，强烈建议
 );
 
 final result = await tts.synthesize('今天是二零二六年十二月三十一日。');
@@ -63,12 +63,12 @@ final tts = await MiliTts.openWeb(
 
 上游 [kevinzhow/mili-tts](https://huggingface.co/kevinzhow/mili-tts)（Hugging Face，免登录），固定版本 `v0.2.0`：
 
-运行时模型共 14 个文件，example 下载页全部列出（逐文件大小/SHA256/进度）：
+example 下载页列出 4 个 Q8_0 运行时模型文件（逐文件大小/SHA256/进度；上游的 Q4_1/F16 其他量化版本不在 example 列出）：
 
-- `mili-tts-zh/mili-tts-zh-{suqing,linxi,luchuan,duo}-{q8_0,q4_1,f16}.gguf`（4 个音色模型 × 3 种量化；duo 为旧版苏晴+陆川双音色打包）
-- `mili-yomi-zh/mili-yomi-zh-{q4_1,q8_0}.gguf`（多音字模型 2 个版本）
+- `mili-tts-zh/mili-tts-zh-{suqing,linxi,luchuan}-q8_0.gguf`（3 个音色模型）
+- `mili-yomi-zh/mili-yomi-zh-q8_0.gguf`（多音字模型）
 
-合成只需一个音色的任一版本 + 一个多音字模型，推荐 Q8_0 音色 + Q4_1 多音字。`base/` 训练底座与回放音频不是运行时模型，不在下载页列出。
+合成只需一个音色 + 多音字模型（均为 Q8_0）。`base/` 训练底座与回放音频不是运行时模型，不在下载页列出。
 
 ## Example
 
