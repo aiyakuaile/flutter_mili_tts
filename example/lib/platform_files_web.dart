@@ -118,14 +118,14 @@ class ExampleFiles {
     throw DownloadFailure(f.localName, failures);
   }
 
-  Future<MiliTts> openTts(RemoteFile voice) async {
+  Future<MiliTts> openTts(RemoteFile voice, RemoteFile? yomi) async {
     final voiceBytes = _bytes[voice.localName];
     if (voiceBytes == null) {
       throw StateError('voice not downloaded: ${voice.localName}');
     }
     return MiliTts.openWeb(
       voiceModelBytes: voiceBytes,
-      yomiModelBytes: _bytes[yomiFile.localName],
+      yomiModelBytes: yomi == null ? null : _bytes[yomi.localName],
     );
   }
 
