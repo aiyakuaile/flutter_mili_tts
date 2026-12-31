@@ -339,6 +339,57 @@ void main() {
       expect(store.anyDownloading, isFalse);
     });
 
+    test('row stuck in 校验中 (platform future never completes) '
+        'settles failed via watchdog, download-all finishes', () async {
+      // Reproduces the web hang: bytes reach 100%, note says
+      // verifying, then the platform future never resolves
+      // (stalled stream / hung cache.put, previously no timeout).
+      final store = DownloadStore(
+        checkFile: (_) async => false,
+        stallTimeout: const Duration(milliseconds: 100),
+        downloadFile: (f, onProgress) {
+          if (f == requiredFiles.first) {
+            onProgress(const DlProgress(1, '校验 SHA256…'));
+            return Completer<void>().future; // never completes
+          }
+          onProgress(const DlProgress(1));
+          return Future<void>.value();
+        },
+      );
+      await store.init();
+      // Single-row tap, then 全部下载 joins the same in-flight row.
+      final rowFuture = store.download(requiredFiles.first);
+      final allFuture = store.downloadAll();
+      expect(await rowFuture.timeout(const Duration(seconds: 5)), isFalse);
+      await allFuture.timeout(const Duration(seconds: 5));
+      final state = store.stateOf(requiredFiles.first);
+      expect(state.status, FileDownloadStatus.failed);
+      expect(state.error, contains('下载停滞'));
+      expect(state.downloading, isFalse);
+      // Remaining files still attempted; queue not wedged.
+      expect(store.isDownloaded(requiredFiles.last), isTrue);
+      expect(store.downloadingAll, isFalse);
+      expect(store.anyDownloading, isFalse);
+      expect(store.summary, contains('失败'));
+    });
+
+    test('watchdog does not cut off slow-but-progressing download',
+        () async {
+      final store = DownloadStore(
+        checkFile: (_) async => false,
+        stallTimeout: const Duration(milliseconds: 150),
+        downloadFile: (f, onProgress) async {
+          for (var i = 1; i <= 5; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 60));
+            onProgress(DlProgress(i / 5));
+          }
+        },
+      );
+      await store.init();
+      expect(await store.download(requiredFiles.first), isTrue);
+      expect(store.isDownloaded(requiredFiles.first), isTrue);
+    });
+
     test('busy flags reset after downloadRequired success and failure',
         () async {
       final ok = DownloadStore(
