@@ -108,7 +108,12 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
+  RemoteFile get _selectedVoiceFile => fileForVoice(_voiceId);
   bool get _ready => _store.readyForVoice(_voiceId);
+
+  String get _selectionLabel =>
+      '${voiceNames[_voiceId]} Q8_0（${_selectedVoiceFile.localName}）'
+      '+ 多音字 Q8_0（${yomiFile.localName}）';
 
   Future<void> _synthesize() async {
     final text = _textController.text.trim();
@@ -116,7 +121,7 @@ class _HomePageState extends State<HomePage> {
     if (!_ready) {
       setState(() {
         _tab = 1;
-        _status = '请先下载所选音色和多音字模型';
+        _status = '所选音色还没下载：$_selectionLabel';
       });
       return;
     }
@@ -125,15 +130,19 @@ class _HomePageState extends State<HomePage> {
       _status = '合成中…';
     });
     try {
-      final voiceFile = _store.bestVoiceFile(_voiceId)!;
-      final yomiFile = _store.bestYomiFile();
-      final loadKey = '${voiceFile.localName}|${yomiFile?.localName}';
+      final voiceFile = _selectedVoiceFile;
+      final yomi = _store.bestYomiFile()!;
+      final loadKey = '${voiceFile.localName}|${yomi.localName}';
+      final loadWatch = Stopwatch()..start();
       if (_tts == null || _loadedVoiceKey != loadKey) {
         await _tts?.close();
-        _tts = await _files.openTts(voiceFile, yomiFile);
+        _tts = await _files.openTts(voiceFile, yomi);
         _loadedVoiceKey = loadKey;
       }
+      loadWatch.stop();
+      final synthWatch = Stopwatch()..start();
       final result = await _tts!.synthesize(text);
+      synthWatch.stop();
       _last = result;
       _lastText = text;
       await _player.stop();
@@ -142,8 +151,16 @@ class _HomePageState extends State<HomePage> {
         setState(() {
           _playing = true;
           _highlightMs = 0;
-          _status =
-              '合成完成：${result.duration.inMilliseconds} ms 音频，${result.words.length} 个词段时间戳';
+          final synthMs = synthWatch.elapsedMilliseconds;
+          final rtf = synthMs == 0
+              ? '-'
+              : (result.duration.inMilliseconds / synthMs)
+                  .toStringAsFixed(1);
+          _status = '合成完成：$_selectionLabel\n'
+              '合成耗时 $synthMs ms，音频 ${result.duration.inMilliseconds} ms，'
+              '实时倍率 $rtf×'
+              '${loadWatch.elapsedMilliseconds > 0 ? '，加载耗时 ${loadWatch.elapsedMilliseconds} ms' : ''}'
+              '，${result.words.length} 个词段时间戳';
         });
       }
     } catch (e) {
@@ -199,7 +216,7 @@ class _HomePageState extends State<HomePage> {
             child: ListTile(
               leading: const Icon(Icons.info_outline),
               title: const Text('模型还没下载完'),
-              subtitle: const Text('任选一个音色的任一版本（Q8_0 约 4.8 MiB）加多音字模型即可'),
+              subtitle: Text('所选音色还没下载：$_selectionLabel'),
               trailing: TextButton(
                 onPressed: () => setState(() => _tab = 1),
                 child: const Text('去下载'),
@@ -207,18 +224,31 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
         const SizedBox(height: 12),
+        const Text('音色', style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
         Wrap(
           spacing: 8,
           children: [
             for (final id in voiceIds)
               ChoiceChip(
+                key: ValueKey('voice-$id'),
                 label: Text(
                     '${voiceNames[id]}${_store.voiceDownloaded(id) ? '' : '（未下载）'}'),
                 selected: _voiceId == id,
-                onSelected: (_) => setState(() => _voiceId = id),
+                onSelected: (_) => setState(() {
+                  _voiceId = id;
+                  if (!_busy) {
+                    _status = _ready
+                        ? '模型就绪，可以合成'
+                        : '所选音色还没下载：$_selectionLabel';
+                  }
+                }),
               ),
           ],
         ),
+        const SizedBox(height: 12),
+        Text('将使用模型：$_selectionLabel',
+            style: Theme.of(context).textTheme.bodyMedium),
         const SizedBox(height: 12),
         TextField(
           controller: _textController,
@@ -355,8 +385,7 @@ class _HomePageState extends State<HomePage> {
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         const SizedBox(height: 4),
         const Text(
-          '其他音色、其他量化版本与 duo 双音色包。任选一个音色的任一版本'
-          '加一个多音字模型即可合成，下了可选版本演示页会自动优选。'
+          '其他音色（均为 Q8_0）。任选一个音色加多音字模型即可合成。'
           'base 训练底座与回放音频不是运行时模型，不在此列。',
         ),
         for (final id in [...voiceIds, 'yomi']) ...[
