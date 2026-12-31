@@ -3,6 +3,10 @@
 // retry; the Cache API has no partial state), SHA256 verified before
 // caching so a truncated download never poisons the cache.
 // Source rule: huggingface.co original address only, no mirrors.
+// Every await is time-bounded (fetch headers, per-chunk stall,
+// Cache API): a stalled connection or hung cache.put must surface
+// as a retryable failure, never a row stuck in 校验中 forever.
+// (Native IO layer has the same timeouts; web previously had none.)
 import 'dart:async';
 import 'dart:js_interop';
 import 'dart:typed_data';
@@ -29,17 +33,24 @@ class ExampleFiles {
   String _url(RemoteFile f) =>
       '${webMirrorHosts.first}/$mirrorRepo/resolve/$modelRevision/${f.remotePath}';
 
+  static const _cacheTimeout = Duration(seconds: 10);
+
   Future<bool> checkFile(RemoteFile f) async {
     if (_bytes.containsKey(f.localName)) return true;
     try {
-      final cache = await web.window.caches.open(_cacheName).toDart;
-      final response = await cache.match(_url(f).toJS).toDart;
+      final cache = await web.window.caches
+          .open(_cacheName)
+          .toDart
+          .timeout(_cacheTimeout);
+      final response =
+          await cache.match(_url(f).toJS).toDart.timeout(_cacheTimeout);
       if (response == null) return false;
-      final buffer = await response.arrayBuffer().toDart;
+      final buffer =
+          await response.arrayBuffer().toDart.timeout(_cacheTimeout);
       final bytes = buffer.toDart.asUint8List();
       if (bytes.length != f.bytes ||
           sha256.convert(bytes).toString() != f.sha256) {
-        await cache.delete(_url(f).toJS).toDart;
+        await cache.delete(_url(f).toJS).toDart.timeout(_cacheTimeout);
         return false;
       }
       _bytes[f.localName] = bytes;
@@ -67,7 +78,12 @@ class ExampleFiles {
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
         onProgress(DlProgress(0, attempt == 0 ? '下载中…' : '重试中…'));
-        final response = await web.window.fetch(_url(f).toJS).toDart;
+        final response = await web.window
+            .fetch(_url(f).toJS)
+            .toDart
+            .timeout(const Duration(seconds: 30),
+                onTimeout: () =>
+                    throw TimeoutException('连接 huggingface.co 超时'));
         if (!response.ok) {
           throw Exception('HTTP ${response.status}');
         }
@@ -75,7 +91,13 @@ class ExampleFiles {
         final chunks = <Uint8List>[];
         var received = 0;
         while (true) {
-          final result = await reader.read().toDart;
+          final result = await reader.read().toDart.timeout(
+              const Duration(seconds: 30), onTimeout: () {
+            // Abort the stalled stream so the retry starts clean
+            // instead of joining this hung transfer.
+            reader.cancel().toDart.ignore();
+            throw TimeoutException('下载停滞（30 秒无数据）');
+          });
           if (result.done) break;
           final chunk = (result.value as JSUint8Array).toDart;
           chunks.add(chunk);
@@ -99,15 +121,20 @@ class ExampleFiles {
         }
         _bytes[f.localName] = bytes;
         try {
-          final cache = await web.window.caches.open(_cacheName).toDart;
+          final cache = await web.window.caches
+              .open(_cacheName)
+              .toDart
+              .timeout(_cacheTimeout);
           await cache
               .put(
                 _url(f).toJS,
                 web.Response(bytes.toJS),
               )
-              .toDart;
+              .toDart
+              .timeout(_cacheTimeout);
         } catch (_) {
-          // Cache is best-effort; bytes are already in memory.
+          // Cache is best-effort (incl. timeout); bytes are already
+          // in memory, so synthesis works this session regardless.
         }
         onProgress(const DlProgress(1, '已下载，校验通过'));
         return;
