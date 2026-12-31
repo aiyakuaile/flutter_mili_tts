@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 /// Plugin version. Keep in sync with pubspec.yaml and
 /// prebuilt_version.txt (the single source the build scripts read).
-const String miliTtsVersion = '0.1.0';
+const String miliTtsVersion = '0.1.1';
 
 /// Upstream model release the example pins (kevinzhow/mili-tts on
 /// Hugging Face, Apache-2.0, ungated).
