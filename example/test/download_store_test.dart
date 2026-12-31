@@ -279,4 +279,88 @@ void main() {
       expect(find.text('模型就绪，可以合成'), findsOneWidget);
     });
   });
+
+  group('downloaded indicator consistency', () {
+    testWidgets('both required rows downloaded => two green checks, '
+        'no 100% pill', (tester) async {
+      final store = DownloadStore(
+        checkFile: (f) async => f.required,
+        downloadFile: (f, onProgress) async {},
+      );
+      await store.init();
+      await tester.pumpWidget(MaterialApp(home: HomePage(store: store)));
+      await tester.pump();
+      await tester.tap(find.text('下载'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.check_circle), findsNWidgets(2));
+      expect(find.text('100%'), findsNothing);
+      expect(find.text('已下载，校验通过'), findsNWidgets(2));
+      expect(find.text('必需模型已下载'), findsOneWidget);
+      expect(find.text('下载中…'), findsNothing);
+    });
+
+    test('download-all awaits a row download already in flight '
+        'instead of skipping it', () async {
+      final gate = Completer<void>();
+      final attempted = <String>[];
+      final store = DownloadStore(
+        checkFile: (_) async => false,
+        downloadFile: (f, onProgress) async {
+          attempted.add(f.localName);
+          if (f == requiredFiles.first) {
+            onProgress(const DlProgress(1, '已下载，校验通过'));
+            await gate.future;
+          }
+        },
+      );
+      await store.init();
+      // User taps the yomi row first, then 全部下载.
+      final rowFuture = store.download(requiredFiles.first);
+      await Future<void>.delayed(Duration.zero);
+      final state = store.stateOf(requiredFiles.first);
+      expect(state.downloading, isTrue);
+      expect(state.downloaded, isFalse);
+      // Completion note must not leak before the state settles.
+      expect(state.note, isNot('已下载，校验通过'));
+
+      final allFuture = store.downloadAll();
+      await Future<void>.delayed(Duration.zero);
+      // Queue is waiting on yomi, not racing ahead to later rows.
+      expect(attempted, [requiredFiles.first.localName]);
+      expect(store.downloadingAll, isTrue);
+
+      gate.complete();
+      expect(await rowFuture, isTrue);
+      await allFuture;
+      expect(store.allDownloaded, isTrue);
+      expect(store.summary, contains('全部下载完成'));
+      expect(store.downloadingAll, isFalse);
+      expect(store.downloadingRequired, isFalse);
+      expect(store.anyDownloading, isFalse);
+    });
+
+    test('busy flags reset after downloadRequired success and failure',
+        () async {
+      final ok = DownloadStore(
+        checkFile: (_) async => false,
+        downloadFile: (f, onProgress) async {},
+      );
+      await ok.init();
+      await ok.downloadRequired();
+      expect(ok.downloadingRequired, isFalse);
+      expect(ok.downloadingAll, isFalse);
+
+      final bad = DownloadStore(
+        checkFile: (_) async => false,
+        downloadFile: (f, onProgress) async =>
+            throw Exception('network down'),
+      );
+      await bad.init();
+      await bad.downloadRequired();
+      expect(bad.downloadingRequired, isFalse);
+      expect(bad.downloadingAll, isFalse);
+      expect(bad.anyDownloading, isFalse);
+      expect(bad.summary, contains('失败'));
+    });
+  });
 }
