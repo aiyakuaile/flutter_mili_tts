@@ -5,7 +5,7 @@ description: >-
   via FFI (web: WASM). Native libraries are prebuilt in this
   repository's GitHub Releases and downloaded at build time; model
   files are downloaded by the app at runtime.
-version: 0.1.0
+version: 0.1.1
 homepage: https://github.com/aiyakuaile/flutter_mili_tts
 repository: https://github.com/aiyakuaile/flutter_mili_tts
 
