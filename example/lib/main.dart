@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_mili_tts/flutter_mili_tts.dart';
 
+import 'download_store.dart';
 import 'model_defs.dart';
 import 'platform_files.dart';
 
@@ -27,16 +28,11 @@ class MiliExampleApp extends StatelessWidget {
   }
 }
 
-class _FileState {
-  bool downloaded = false;
-  bool downloading = false;
-  double progress = 0;
-  String? note;
-  String? error;
-}
-
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  const HomePage({super.key, this.store});
+
+  /// Injectable for tests; normally created from [ExampleFiles].
+  final DownloadStore? store;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -44,9 +40,11 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   final _files = ExampleFiles();
-  final Map<String, _FileState> _states = {
-    for (final f in modelFiles) f.localName: _FileState(),
-  };
+  late final DownloadStore _store = widget.store ??
+      DownloadStore(
+        checkFile: _files.checkFile,
+        downloadFile: _files.downloadOne,
+      );
   final _player = AudioPlayer();
   final _textController = TextEditingController(
     text: '今天是二零二六年十二月三十一日，一行人去中国银行取钱。',
@@ -64,11 +62,11 @@ class _HomePageState extends State<HomePage> {
   int _highlightMs = -1;
   StreamSubscription<Duration>? _positionSub;
   StreamSubscription<void>? _completeSub;
-  DateTime _lastUiUpdate = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
   void initState() {
     super.initState();
+    _store.addListener(_onStoreChanged);
     _init();
     _positionSub = _player.onPositionChanged.listen((pos) {
       if (mounted) setState(() => _highlightMs = pos.inMilliseconds);
@@ -83,8 +81,16 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
+  void _onStoreChanged() {
+    if (!mounted) return;
+    setState(() {
+      if (_ready && !_busy) _status = '模型就绪，可以合成';
+    });
+  }
+
   @override
   void dispose() {
+    _store.removeListener(_onStoreChanged);
     _positionSub?.cancel();
     _completeSub?.cancel();
     _player.dispose();
@@ -95,68 +101,14 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _init() async {
     await _files.init();
-    for (final f in modelFiles) {
-      _states[f.localName]!.downloaded = await _files.checkFile(f);
-    }
+    await _store.init();
     if (!mounted) return;
     setState(() {
       _status = _ready ? '模型就绪，可以合成' : '请先到「下载」页下载音色和多音字模型';
     });
   }
 
-  bool get _ready =>
-      _states[_voice.localName]!.downloaded &&
-      _states[yomiFile.localName]!.downloaded;
-
-  void _onProgress(RemoteFile f, DlProgress p) {
-    final state = _states[f.localName]!;
-    // Monotonic high-water mark: progress never jumps back on
-    // source switches or restarts; the note explains the hold.
-    if (p.fraction > state.progress) state.progress = p.fraction;
-    state.note = p.note;
-    final now = DateTime.now();
-    if (now.difference(_lastUiUpdate).inMilliseconds >= 120 ||
-        p.fraction >= 1) {
-      _lastUiUpdate = now;
-      if (mounted) setState(() {});
-    }
-  }
-
-  Future<void> _download(RemoteFile f) async {
-    final state = _states[f.localName]!;
-    if (state.downloading || state.downloaded) return;
-    setState(() {
-      state.downloading = true;
-      state.error = null;
-      state.progress = 0;
-    });
-    try {
-      await _files.downloadOne(f, (p) => _onProgress(f, p));
-      state.downloaded = true;
-      state.progress = 1;
-      state.note = '已下载，校验通过';
-    } catch (e) {
-      state.error = '$e';
-    } finally {
-      state.downloading = false;
-      if (mounted) {
-        setState(() {
-          if (_ready) _status = '模型就绪，可以合成';
-        });
-      }
-    }
-  }
-
-  Future<void> _downloadAll() async {
-    for (final f in modelFiles) {
-      if (!_states[f.localName]!.downloaded) {
-        await _download(f);
-        // Stop at the first failure instead of repeating the same
-        // network error down every row.
-        if (_states[f.localName]!.error != null) break;
-      }
-    }
-  }
+  bool get _ready => _store.readyFor(_voice);
 
   Future<void> _synthesize() async {
     final text = _textController.text.trim();
@@ -215,9 +167,12 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('mili-tts 中文语音合成示例')),
-      body: IndexedStack(
-        index: _tab,
-        children: [_buildDemo(), _buildDownloads()],
+      body: ListenableBuilder(
+        listenable: _store,
+        builder: (context, _) => IndexedStack(
+          index: _tab,
+          children: [_buildDemo(), _buildDownloads()],
+        ),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
@@ -255,7 +210,7 @@ class _HomePageState extends State<HomePage> {
             for (final voice in voiceFiles)
               ChoiceChip(
                 label: Text(
-                    '${voice.displayName}${_states[voice.localName]!.downloaded ? '' : '（未下载）'}'),
+                    '${voice.displayName}${_store.isDownloaded(voice) ? '' : '（未下载）'}'),
                 selected: _voice == voice,
                 onSelected: (_) => setState(() => _voice = voice),
               ),
@@ -357,11 +312,19 @@ class _HomePageState extends State<HomePage> {
                   style: TextStyle(fontWeight: FontWeight.bold)),
             ),
             FilledButton(
-              onPressed: _downloadAll,
-              child: const Text('全部下载'),
+              onPressed: (_store.downloadingAll || _store.allDownloaded)
+                  ? null
+                  : _store.downloadAll,
+              child: Text(_store.downloadingAll
+                  ? '下载中…'
+                  : (_store.allDownloaded ? '已全部下载' : '全部下载')),
             ),
           ],
         ),
+        if (_store.summary != null) ...[
+          const SizedBox(height: 8),
+          Text(_store.summary!),
+        ],
         const SizedBox(height: 8),
         for (final f in modelFiles) _buildFileRow(f),
       ],
@@ -369,7 +332,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _buildFileRow(RemoteFile f) {
-    final state = _states[f.localName]!;
+    final state = _store.stateOf(f);
     final sizeMiB = (f.bytes / 1024 / 1024).toStringAsFixed(2);
     return Card(
       child: Padding(
@@ -412,7 +375,7 @@ class _HomePageState extends State<HomePage> {
                 ),
                 if (!state.downloaded)
                   FilledButton.tonal(
-                    onPressed: state.downloading ? null : () => _download(f),
+                    onPressed: state.downloading ? null : () => _store.download(f),
                     child: Text(state.downloading
                         ? '${(state.progress * 100).toStringAsFixed(0)}%'
                         : (state.error != null ? '重试' : '下载')),
