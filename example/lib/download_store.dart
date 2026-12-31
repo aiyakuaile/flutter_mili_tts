@@ -5,6 +5,8 @@
 // download-all start/finish) notifies, so the demo page banner and
 // voice chips flip the moment a download finishes — no app refresh,
 // no stale booleans cached in a page State.
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import 'model_defs.dart';
@@ -26,10 +28,21 @@ class FileDownloadState {
 }
 
 class DownloadStore extends ChangeNotifier {
-  DownloadStore({required this.checkFile, required this.downloadFile});
+  DownloadStore({
+    required this.checkFile,
+    required this.downloadFile,
+    this.stallTimeout = const Duration(seconds: 45),
+  });
 
   final CheckFileFn checkFile;
   final DownloadFileFn downloadFile;
+
+  /// Watchdog: if a download reports no progress for this long
+  /// (network stall at 100%, hung verify/cache step on web), the
+  /// row settles as failed with a timeout error instead of
+  /// spinning in 校验中 forever. Progress callbacks reset it, so
+  /// slow-but-moving downloads are never cut off.
+  final Duration stallTimeout;
 
   final Map<String, FileDownloadState> _states = {
     for (final f in modelFiles) f.localName: FileDownloadState(),
@@ -147,8 +160,34 @@ class DownloadStore extends ChangeNotifier {
     state.progress = 0;
     state.note = '下载中…';
     notifyListeners();
+    // Race the platform download against a stall watchdog. The
+    // platform future may still complete later (e.g. bytes land in
+    // the web cache after all); that late completion is ignored
+    // here — _onProgress drops callbacks once not downloading, and
+    // a retry re-checks the cache/disk first.
+    final completer = Completer<void>();
+    Timer? watchdog;
+    void armWatchdog() {
+      watchdog?.cancel();
+      watchdog = Timer(stallTimeout, () {
+        if (!completer.isCompleted) {
+          completer.completeError(TimeoutException(
+              '下载停滞（${stallTimeout.inSeconds} 秒无进展），请检查网络后点重试'));
+        }
+      });
+    }
+
+    armWatchdog();
+    downloadFile(f, (p) {
+      armWatchdog();
+      _onProgress(f, p);
+    }).then((_) {
+      if (!completer.isCompleted) completer.complete();
+    }, onError: (Object e) {
+      if (!completer.isCompleted) completer.completeError(e);
+    });
     try {
-      await downloadFile(f, (p) => _onProgress(f, p));
+      await completer.future;
       state.status = FileDownloadStatus.downloaded;
       state.progress = 1;
       state.note = '已下载，校验通过';
@@ -160,6 +199,7 @@ class DownloadStore extends ChangeNotifier {
       state.note = null;
       return false;
     } finally {
+      watchdog?.cancel();
       notifyListeners();
     }
   }
