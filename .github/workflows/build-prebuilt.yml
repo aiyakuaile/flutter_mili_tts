@@ -135,30 +135,43 @@ jobs:
               exit 1
             }
           done
-          # Wrap each cdylib in a minimal dynamic framework bundle.
+          # Wrap each cdylib in a dynamic framework bundle. iOS uses the
+          # shallow layout; macOS requires the deep versioned layout
+          # (Versions/A + symlinks) or Xcode rejects the bundle.
           make_framework() {
-            target="$1"; minos_key="$2"; minos="$3"
+            target="$1"; minos_key="$2"; minos="$3"; deep="$4"
             fw="$GITHUB_WORKSPACE/fw-$target/MiliTts.framework"
-            mkdir -p "$fw"
-            cp "target/$target/release/libchibi_tts_ffi.dylib" "$fw/MiliTts"
-            install_name_tool -id "@rpath/MiliTts.framework/MiliTts" "$fw/MiliTts"
-            cat > "$fw/Info.plist" <<PLIST
+            if [ "$deep" = "deep" ]; then
+              mkdir -p "$fw/Versions/A/Resources"
+              cp "target/$target/release/libchibi_tts_ffi.dylib" "$fw/Versions/A/MiliTts"
+              install_name_tool -id "@rpath/MiliTts.framework/Versions/A/MiliTts" "$fw/Versions/A/MiliTts"
+              plist="$fw/Versions/A/Resources/Info.plist"
+              ln -s A "$fw/Versions/Current"
+              ln -s Versions/Current/MiliTts "$fw/MiliTts"
+              ln -s Versions/Current/Resources "$fw/Resources"
+            else
+              mkdir -p "$fw"
+              cp "target/$target/release/libchibi_tts_ffi.dylib" "$fw/MiliTts"
+              install_name_tool -id "@rpath/MiliTts.framework/MiliTts" "$fw/MiliTts"
+              plist="$fw/Info.plist"
+            fi
+            cat > "$plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
             <key>CFBundleExecutable</key><string>MiliTts</string>
-            <key>CFBundleIdentifier</key><string>com.aiyakuaile.flutter_mili_tts</string>
+            <key>CFBundleIdentifier</key><string>com.aiyakuaile.flutter-mili-tts</string>
             <key>CFBundleName</key><string>MiliTts</string>
             <key>CFBundlePackageType</key><string>FMWK</string>
-            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>CFBundleShortVersionString</key><string>${{ steps.ver.outputs.version }}</string>
             <key>CFBundleVersion</key><string>1</string>
             <key>$minos_key</key><string>$minos</string>
           </dict></plist>
           PLIST
           }
-          make_framework aarch64-apple-ios MinimumOSVersion 16.0
-          make_framework aarch64-apple-ios-sim MinimumOSVersion 16.0
-          make_framework aarch64-apple-darwin LSMinimumSystemVersion 13.0
+          make_framework aarch64-apple-ios MinimumOSVersion 16.0 shallow
+          make_framework aarch64-apple-ios-sim MinimumOSVersion 16.0 shallow
+          make_framework aarch64-apple-darwin LSMinimumSystemVersion 13.0 deep
           mkdir -p "$GITHUB_WORKSPACE/pkg"
           xcodebuild -create-xcframework \
             -framework "$GITHUB_WORKSPACE/fw-aarch64-apple-ios/MiliTts.framework" \
