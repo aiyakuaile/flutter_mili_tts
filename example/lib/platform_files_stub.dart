@@ -10,7 +10,7 @@ class ExampleFiles {
   Future<bool> checkFile(RemoteFile f) async => false;
   Future<void> downloadOne(RemoteFile f, DlProgressCallback onProgress) =>
       throw UnsupportedError('unsupported platform');
-  Future<MiliTts> openTts(RemoteFile voice) =>
+  Future<MiliTts> openTts(RemoteFile voice, RemoteFile? yomi) =>
       throw UnsupportedError('unsupported platform');
   String pathOf(RemoteFile f) => f.localName;
 }
