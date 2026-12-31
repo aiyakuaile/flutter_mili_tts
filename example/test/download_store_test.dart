@@ -60,7 +60,7 @@ void main() {
         () async {
       var downloads = 0;
       final store = DownloadStore(
-        checkFile: (f) async => f.localName != 'mili-yomi-zh-q4_1.gguf',
+        checkFile: (f) async => f.localName != 'mili-yomi-zh-q8_0.gguf',
         downloadFile: (f, onProgress) async => downloads++,
       );
       await store.init();
@@ -88,30 +88,28 @@ void main() {
   });
 
   group('model listing', () {
-    test('all 14 upstream runtime files listed with real metadata', () {
-      expect(modelFiles.length, 14);
-      expect(filesForVoice('suqing').length, 3);
-      expect(filesForVoice('linxi').length, 3);
-      expect(filesForVoice('luchuan').length, 3);
-      expect(filesForVoice('duo').length, 3);
-      expect(yomiFiles.length, 2);
+    test('only 4 Q8_0 files listed with real metadata', () {
+      expect(modelFiles.length, 4);
+      expect(modelFiles.every((f) => f.quant == 'q8_0'), isTrue);
+      for (final id in voiceIds) {
+        expect(filesForVoice(id).length, 1, reason: id);
+      }
+      expect(yomiFiles.length, 1);
       for (final f in modelFiles) {
         expect(f.bytes, greaterThan(1000000), reason: f.localName);
         expect(f.sha256.length, 64, reason: f.localName);
       }
-      expect(modelFiles.map((f) => f.localName).toSet().length, 14);
+      expect(modelFiles.map((f) => f.localName).toSet().length, 4);
     });
 
-    test('any variant makes voice ready; preference Q8_0 > F16 > Q4_1',
-        () async {
-      final downloaded = <String>{};
+    test('voice + yomi downloaded makes ready', () async {
+      final downloaded = <String>{'mili-tts-zh-suqing-q8_0.gguf'};
       final store = DownloadStore(
         checkFile: (f) async => downloaded.contains(f.localName),
         downloadFile: (f, onProgress) async {},
       );
       await store.init();
       expect(store.readyForVoice('suqing'), isFalse);
-      downloaded.add('mili-tts-zh-suqing-q4_1.gguf');
       downloaded.add('mili-yomi-zh-q8_0.gguf');
       final store2 = DownloadStore(
         checkFile: (f) async => downloaded.contains(f.localName),
@@ -119,22 +117,7 @@ void main() {
       );
       await store2.init();
       expect(store2.readyForVoice('suqing'), isTrue);
-      expect(store2.bestVoiceFile('suqing')!.quant, 'q4_1');
-      expect(store2.bestYomiFile()!.quant, 'q8_0');
-      downloaded.add('mili-tts-zh-suqing-f16.gguf');
-      final store3 = DownloadStore(
-        checkFile: (f) async => downloaded.contains(f.localName),
-        downloadFile: (f, onProgress) async {},
-      );
-      await store3.init();
-      expect(store3.bestVoiceFile('suqing')!.quant, 'f16');
-      downloaded.add('mili-tts-zh-suqing-q8_0.gguf');
-      final store4 = DownloadStore(
-        checkFile: (f) async => downloaded.contains(f.localName),
-        downloadFile: (f, onProgress) async {},
-      );
-      await store4.init();
-      expect(store4.bestVoiceFile('suqing')!.quant, 'q8_0');
+      expect(store2.readyForVoice('linxi'), isFalse);
     });
   });
 
@@ -172,7 +155,7 @@ void main() {
   group('ordering: required first, optional after', () {
     test('modelFiles starts with required set (yomi, then voice)', () {
       expect(requiredFiles.map((f) => f.localName),
-          ['mili-yomi-zh-q4_1.gguf', 'mili-tts-zh-suqing-q8_0.gguf']);
+          ['mili-yomi-zh-q8_0.gguf', 'mili-tts-zh-suqing-q8_0.gguf']);
       expect(modelFiles.take(requiredFiles.length), requiredFiles);
       expect(modelFiles.skip(requiredFiles.length), optionalFiles);
       expect(optionalFiles.every((f) => !f.required), isTrue);
@@ -247,7 +230,7 @@ void main() {
       // First required file in flight, not yet ready.
       expect(store.readyForVoice('suqing'), isFalse);
       final before = notifications;
-      completers['mili-yomi-zh-q4_1.gguf']!.complete();
+      completers['mili-yomi-zh-q8_0.gguf']!.complete();
       await tester.pump();
       await tester.pump();
       expect(store.isDownloaded(requiredFiles.first), isTrue);
@@ -261,6 +244,38 @@ void main() {
       await tester.tap(find.text('演示'));
       await tester.pumpAndSettle();
       expect(find.text('模型还没下载完'), findsNothing);
+      expect(find.text('模型还没下载完'), findsNothing);
+      await tester.scrollUntilVisible(find.text('模型就绪，可以合成'), 200,
+          scrollable: find.byType(Scrollable).first);
+      expect(find.text('模型就绪，可以合成'), findsOneWidget);
+    });
+  });
+
+  group('demo voice selection (Q8_0 only)', () {
+    testWidgets('switching voice updates loaded-model label; '
+        'undownloaded voice is labelled', (tester) async {
+      final downloaded = {
+        'mili-yomi-zh-q8_0.gguf',
+        'mili-tts-zh-suqing-q8_0.gguf',
+        'mili-tts-zh-linxi-q8_0.gguf',
+      };
+      final store = DownloadStore(
+        checkFile: (f) async => downloaded.contains(f.localName),
+        downloadFile: (f, onProgress) async {},
+      );
+      await store.init();
+      await tester.pumpWidget(MaterialApp(home: HomePage(store: store)));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('mili-tts-zh-suqing-q8_0.gguf'),
+          findsWidgets);
+      expect(find.textContaining('陆川（男声）（未下载）'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('voice-linxi')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('将使用模型：林溪（女声） Q8_0'
+          '（mili-tts-zh-linxi-q8_0.gguf）'), findsOneWidget);
+      expect(find.text('模型还没下载完'), findsNothing);
+      await tester.scrollUntilVisible(find.text('模型就绪，可以合成'), 200,
+          scrollable: find.byType(Scrollable).first);
       expect(find.text('模型就绪，可以合成'), findsOneWidget);
     });
   });
