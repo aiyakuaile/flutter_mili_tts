@@ -55,7 +55,7 @@ class DownloadStore extends ChangeNotifier {
   bool get allDownloaded => modelFiles.every(isDownloaded);
 
   /// Best downloaded variant of [voiceId] by quant preference
-  /// (Q8_0 > F16 > Q4_1), or null when none is downloaded.
+  /// (Q8_0 only), or null when not downloaded.
   RemoteFile? bestVoiceFile(String voiceId) {
     for (final q in quantPreference) {
       for (final f in filesForVoice(voiceId)) {
@@ -65,22 +65,16 @@ class DownloadStore extends ChangeNotifier {
     return null;
   }
 
-  /// Best downloaded yomi variant (Q8_0 > Q4_1), or null.
-  RemoteFile? bestYomiFile() {
-    for (final q in yomiQuantPreference) {
-      for (final f in yomiFiles) {
-        if (f.quant == q && isDownloaded(f)) return f;
-      }
-    }
-    return null;
-  }
+  /// Downloaded yomi model (Q8_0 only), or null.
+  RemoteFile? bestYomiFile() => isDownloaded(yomiFile) ? yomiFile : null;
 
   bool voiceDownloaded(String voiceId) => bestVoiceFile(voiceId) != null;
 
   /// Synthesis-ready for [voiceId]: any variant of that voice plus
-  /// any yomi variant.
+  /// the yomi model.
   bool readyForVoice(String voiceId) =>
       voiceDownloaded(voiceId) && bestYomiFile() != null;
+
 
   /// Startup check (disk / web Cache API). Never overwrites a state
   /// a download already settled while the check was in flight.
