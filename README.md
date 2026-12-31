@@ -63,10 +63,12 @@ final tts = await MiliTts.openWeb(
 
 上游 [kevinzhow/mili-tts](https://huggingface.co/kevinzhow/mili-tts)（Hugging Face，免登录），固定版本 `v0.2.0`：
 
-- `mili-tts-zh/mili-tts-zh-{suqing,linxi,luchuan}-q8_0.gguf`（各 5,054,688 字节）
-- `mili-yomi-zh/mili-yomi-zh-q4_1.gguf`（1,969,088 字节）
+运行时模型共 14 个文件，example 下载页全部列出（逐文件大小/SHA256/进度）：
 
-example 里有每个文件的 SHA256 与完整下载逻辑。
+- `mili-tts-zh/mili-tts-zh-{suqing,linxi,luchuan,duo}-{q8_0,q4_1,f16}.gguf`（4 个音色模型 × 3 种量化；duo 为旧版苏晴+陆川双音色打包）
+- `mili-yomi-zh/mili-yomi-zh-{q4_1,q8_0}.gguf`（多音字模型 2 个版本）
+
+合成只需一个音色的任一版本 + 一个多音字模型，推荐 Q8_0 音色 + Q4_1 多音字。`base/` 训练底座与回放音频不是运行时模型，不在下载页列出。
 
 ## Example
 
