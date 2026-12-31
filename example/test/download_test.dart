@@ -45,6 +45,8 @@ void main() {
       displayName: 'x',
       purpose: 'test',
       required: true,
+      voiceId: 'suqing',
+      quant: 'q8_0',
     );
     requests.clear();
     handler = (req) => serveRange(req);
