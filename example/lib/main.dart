@@ -305,19 +305,31 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _buildDownloads() {
+    final busy = _store.downloadingAll || _store.downloadingRequired;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Row(
+        const Text('模型文件（逐个下载，支持断点续传与校验）',
+            style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
-            const Expanded(
-              child: Text('模型文件（逐个下载，支持断点续传与校验）',
-                  style: TextStyle(fontWeight: FontWeight.bold)),
-            ),
             FilledButton(
-              onPressed: (_store.downloadingAll || _store.allDownloaded)
+              onPressed: (busy || _store.requiredDownloaded)
                   ? null
-                  : _store.downloadAll,
+                  : _store.downloadRequired,
+              child: Text(_store.downloadingRequired
+                  ? '下载中…'
+                  : (_store.requiredDownloaded
+                      ? '必需模型已下载'
+                      : '下载必需模型（${requiredFiles.length} 个，约 '
+                          '${(requiredFiles.fold<int>(0, (a, f) => a + f.bytes) / 1024 / 1024).toStringAsFixed(1)} MiB）')),
+            ),
+            OutlinedButton(
+              onPressed:
+                  (busy || _store.allDownloaded) ? null : _store.downloadAll,
               child: Text(_store.downloadingAll
                   ? '下载中…'
                   : (_store.allDownloaded
@@ -331,19 +343,32 @@ class _HomePageState extends State<HomePage> {
           const SizedBox(height: 8),
           Text(_store.summary!),
         ],
+        const SizedBox(height: 16),
+        const Text('必需下载（下完即可合成）',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 4),
+        const Text('多音字模型 + 推荐音色苏晴 Q8_0。'),
         const SizedBox(height: 8),
+        for (final f in requiredFiles) _buildFileRow(f),
+        const SizedBox(height: 16),
+        const Text('可选下载（按需）',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 4),
         const Text(
-          '上游全部运行时模型：4 个音色模型 × 3 种量化 + 2 个多音字模型。'
-          '实际合成只需一个音色的任一版本 + 一个多音字模型（推荐 Q8_0 音色 + Q4_1 多音字）；'
-          '其余版本按需下载。base 训练底座与回放音频不是运行时模型，不在此列。',
+          '其他音色、其他量化版本与 duo 双音色包。任选一个音色的任一版本'
+          '加一个多音字模型即可合成，下了可选版本演示页会自动优选。'
+          'base 训练底座与回放音频不是运行时模型，不在此列。',
         ),
         for (final id in [...voiceIds, 'yomi']) ...[
-          const SizedBox(height: 16),
-          Text(voiceNames[id]!,
-              style: const TextStyle(
-                  fontSize: 16, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          for (final f in filesForVoice(id)) _buildFileRow(f),
+          if (optionalFiles.any((f) => f.voiceId == id)) ...[
+            const SizedBox(height: 16),
+            Text(voiceNames[id]!,
+                style: const TextStyle(
+                    fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            for (final f in optionalFiles.where((f) => f.voiceId == id))
+              _buildFileRow(f),
+          ],
         ],
       ],
     );
@@ -360,9 +385,17 @@ class _HomePageState extends State<HomePage> {
           children: [
             Row(
               children: [
+                Chip(
+                  label: Text(f.required ? '必需' : '可选'),
+                  visualDensity: VisualDensity.compact,
+                  backgroundColor: f.required
+                      ? Theme.of(context).colorScheme.primaryContainer
+                      : null,
+                ),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    '${f.displayName}${f.required ? '（必需）' : ''}',
+                    f.displayName,
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                 ),
