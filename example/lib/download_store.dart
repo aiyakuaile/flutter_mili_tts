@@ -37,11 +37,14 @@ class DownloadStore extends ChangeNotifier {
 
   bool _initialized = false;
   bool _downloadingAll = false;
+  bool _downloadingRequired = false;
   String? _summary;
   DateTime _lastProgressNotify = DateTime.fromMillisecondsSinceEpoch(0);
 
   bool get initialized => _initialized;
   bool get downloadingAll => _downloadingAll;
+  bool get downloadingRequired => _downloadingRequired;
+  bool get requiredDownloaded => requiredFiles.every(isDownloaded);
 
   /// Honest download-all summary: null until a run finishes.
   String? get summary => _summary;
@@ -147,23 +150,36 @@ class DownloadStore extends ChangeNotifier {
   /// its own row progress. A failure does not silently skip the rest:
   /// every remaining file is still attempted, failures are collected
   /// and reported in [summary] and on their own rows.
-  Future<void> downloadAll() async {
-    if (_downloadingAll) return;
-    _downloadingAll = true;
+  Future<void> downloadAll() => _downloadSet(modelFiles, all: true);
+
+  /// Download only the required minimal set (yomi + recommended
+  /// voice) — enough to synthesize.
+  Future<void> downloadRequired() =>
+      _downloadSet(requiredFiles, all: false);
+
+  Future<void> _downloadSet(List<RemoteFile> files,
+      {required bool all}) async {
+    if (_downloadingAll || _downloadingRequired) return;
+    if (all) {
+      _downloadingAll = true;
+    } else {
+      _downloadingRequired = true;
+    }
     _summary = null;
     notifyListeners();
     final failed = <String>[];
     try {
-      for (final f in modelFiles) {
+      for (final f in files) {
         if (isDownloaded(f)) continue;
         final ok = await download(f);
         if (!ok && !isDownloaded(f)) failed.add(f.displayName);
       }
       _summary = failed.isEmpty
-          ? '全部下载完成，校验通过'
+          ? (all ? '全部下载完成，校验通过' : '必需模型下载完成，可以合成')
           : '下载未完成，失败：${failed.join('、')}（其余文件已处理，可点各行重试）';
     } finally {
       _downloadingAll = false;
+      _downloadingRequired = false;
       notifyListeners();
     }
   }
