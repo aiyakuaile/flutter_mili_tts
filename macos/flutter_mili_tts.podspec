@@ -4,7 +4,7 @@
 #
 Pod::Spec.new do |s|
   s.name             = 'flutter_mili_tts'
-  s.version          = '0.1.0'
+  s.version          = '0.1.1'
   s.summary          = 'On-device Mandarin Chinese text-to-speech (mili-tts) (FFI).'
   s.description      = 'Prebuilt mili-tts native library for Flutter via FFI.'
   s.homepage         = 'https://github.com/aiyakuaile/flutter_mili_tts'
