@@ -1,3 +1,7 @@
+## 0.1.1
+
+- Fix Apple packaging: framework bundle identifier now uses hyphens (`com.aiyakuaile.flutter-mili-tts`; underscores are illegal) and the macOS slice is a proper deep versioned bundle (`Versions/A` + symlinks), so iOS/macOS example builds pass.
+
 ## 0.1.0
 
 - Initial release: on-device Mandarin Chinese TTS (mili-tts) for
