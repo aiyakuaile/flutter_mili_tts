@@ -4,6 +4,9 @@
 // 2. After downloads complete, the demo page must flip from 未下载
 //    to ready immediately, without an app refresh.
 // ignore: deprecated_member_use
+import 'dart:async';
+
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_mili_tts_example/download_store.dart';
@@ -164,5 +167,101 @@ void main() {
     expect(find.text('模型还没下载完'), findsNothing);
     expect(find.textContaining('（未下载）'), findsNothing);
     expect(find.text('模型就绪，可以合成'), findsOneWidget);
+  });
+
+  group('ordering: required first, optional after', () {
+    test('modelFiles starts with required set (yomi, then voice)', () {
+      expect(requiredFiles.map((f) => f.localName),
+          ['mili-yomi-zh-q4_1.gguf', 'mili-tts-zh-suqing-q8_0.gguf']);
+      expect(modelFiles.take(requiredFiles.length), requiredFiles);
+      expect(modelFiles.skip(requiredFiles.length), optionalFiles);
+      expect(optionalFiles.every((f) => !f.required), isTrue);
+    });
+
+    test('downloadRequired downloads only required, in order', () async {
+      final attempted = <String>[];
+      final store = DownloadStore(
+        checkFile: (_) async => false,
+        downloadFile: (f, onProgress) async => attempted.add(f.localName),
+      );
+      await store.init();
+      await store.downloadRequired();
+      expect(attempted, requiredFiles.map((f) => f.localName).toList());
+      expect(store.requiredDownloaded, isTrue);
+      expect(store.readyForVoice('suqing'), isTrue);
+      expect(store.allDownloaded, isFalse);
+      expect(store.summary, contains('必需模型下载完成'));
+    });
+
+    testWidgets('download page shows 必需 section before 可选, '
+        'rows badged', (tester) async {
+      final store = DownloadStore(
+        checkFile: (_) async => false,
+        downloadFile: (f, onProgress) async {},
+      );
+      await tester.pumpWidget(MaterialApp(home: HomePage(store: store)));
+      await tester.pump();
+      await tester.tap(find.text('下载'));
+      await tester.pumpAndSettle();
+      expect(find.text('必需下载（下完即可合成）'), findsOneWidget);
+      expect(find.text('必需'), findsWidgets);
+      expect(find.textContaining('下载必需模型（'), findsOneWidget);
+      // Optional section is below the required rows (lazy ListView:
+      // scroll it into view, it must not appear before scrolling).
+      expect(find.text('可选下载（按需）'), findsNothing);
+      await tester.scrollUntilVisible(find.text('可选下载（按需）'), 300);
+      expect(find.text('可选下载（按需）'), findsOneWidget);
+
+    });
+  });
+
+  group('web-path async completion refreshes UI without restart', () {
+    // Simulates the web Cache API path: download completes
+    // asynchronously after fetch+cache.put, long after the tap.
+    // Listeners must be notified on completion and the demo page
+    // must flip ready with no manual refresh.
+    testWidgets('async cache-style completion flips banner and rows',
+        (tester) async {
+      final completers = <String, Completer<void>>{};
+      final store = DownloadStore(
+        checkFile: (_) async => false,
+        downloadFile: (f, onProgress) {
+          onProgress(const DlProgress(0.5, '下载中…'));
+          final c = Completer<void>();
+          completers[f.localName] = c;
+          return c.future.then((_) {
+            onProgress(const DlProgress(1, '已下载，校验通过'));
+          });
+        },
+      );
+      var notifications = 0;
+      store.addListener(() => notifications++);
+      await tester.pumpWidget(MaterialApp(home: HomePage(store: store)));
+      await tester.pump();
+      expect(find.text('模型还没下载完'), findsOneWidget);
+
+      await tester.tap(find.text('下载'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('下载必需模型（'));
+      await tester.pump();
+      // First required file in flight, not yet ready.
+      expect(store.readyForVoice('suqing'), isFalse);
+      final before = notifications;
+      completers['mili-yomi-zh-q4_1.gguf']!.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(store.isDownloaded(requiredFiles.first), isTrue);
+      expect(notifications, greaterThan(before));
+      completers['mili-tts-zh-suqing-q8_0.gguf']!.complete();
+      await tester.pumpAndSettle();
+      expect(store.requiredDownloaded, isTrue);
+      expect(find.text('必需模型下载完成，可以合成'), findsOneWidget);
+      expect(find.text('必需模型已下载'), findsOneWidget);
+
+      await tester.tap(find.text('演示'));
+      await tester.pumpAndSettle();
+      expect(find.text('模型还没下载完'), findsNothing);
+      expect(find.text('模型就绪，可以合成'), findsOneWidget);
+    });
   });
 }
