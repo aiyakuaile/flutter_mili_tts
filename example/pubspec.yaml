@@ -1,7 +1,7 @@
 name: flutter_mili_tts_example
 description: Example app for flutter_mili_tts.
 publish_to: none
-version: 0.1.0
+version: 0.1.1
 
 environment:
   sdk: ^3.5.0
