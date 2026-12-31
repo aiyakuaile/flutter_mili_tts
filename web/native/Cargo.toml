@@ -1,6 +1,6 @@
 [package]
 name = "mili_tts_web"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "Apache-2.0"
 description = "mili-tts Mandarin TTS in one WebAssembly module for flutter_mili_tts"
