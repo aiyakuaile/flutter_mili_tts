@@ -38,6 +38,12 @@ class DownloadStore extends ChangeNotifier {
   bool _initialized = false;
   bool _downloadingAll = false;
   bool _downloadingRequired = false;
+
+  /// In-flight single-file downloads, so a second caller (e.g.
+  /// download-all started while a row download is running) awaits
+  /// the same transfer instead of skipping the file and racing
+  /// ahead to later rows.
+  final Map<String, Future<bool>> _inFlight = {};
   String? _summary;
   DateTime _lastProgressNotify = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -102,8 +108,13 @@ class DownloadStore extends ChangeNotifier {
 
   void _onProgress(RemoteFile f, DlProgress p) {
     final state = stateOf(f);
-    if (p.fraction > state.progress) state.progress = p.fraction;
-    state.note = p.note;
+    if (!state.downloading) return;
+    final fraction = p.fraction.clamp(0.0, 1.0);
+    if (fraction > state.progress) state.progress = fraction;
+    // Platform layers report a completion note just before their
+    // future resolves; the row must not claim 已下载 until the
+    // store settles the state atomically in download().
+    state.note = p.note == '已下载，校验通过' ? '校验通过，保存中…' : p.note;
     final now = DateTime.now();
     if (now.difference(_lastProgressNotify).inMilliseconds >= 120 ||
         p.fraction >= 1) {
@@ -115,10 +126,22 @@ class DownloadStore extends ChangeNotifier {
   /// Download one file. Returns true when the file is downloaded
   /// (already was, or just finished), false on failure. The error
   /// stays on this file's row only.
-  Future<bool> download(RemoteFile f) async {
+  Future<bool> download(RemoteFile f) {
     final state = stateOf(f);
-    if (state.downloaded) return true;
-    if (state.downloading) return false;
+    if (state.downloaded) return Future.value(true);
+    final existing = _inFlight[f.localName];
+    if (existing != null) return existing;
+    final future = _downloadOnce(f);
+    _inFlight[f.localName] = future;
+    return future.whenComplete(() {
+      if (identical(_inFlight[f.localName], future)) {
+        _inFlight.remove(f.localName);
+      }
+    });
+  }
+
+  Future<bool> _downloadOnce(RemoteFile f) async {
+    final state = stateOf(f);
     state.status = FileDownloadStatus.downloading;
     state.error = null;
     state.progress = 0;
@@ -134,6 +157,7 @@ class DownloadStore extends ChangeNotifier {
     } catch (e) {
       state.status = FileDownloadStatus.failed;
       state.error = '$e';
+      state.note = null;
       return false;
     } finally {
       notifyListeners();
