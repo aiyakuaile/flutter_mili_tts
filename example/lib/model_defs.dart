@@ -65,6 +65,17 @@ const webMirrorHosts = ['https://huggingface.co'];
 
 const modelFiles = [
   RemoteFile(
+    remotePath: 'mili-yomi-zh/mili-yomi-zh-q4_1.gguf',
+    localName: 'mili-yomi-zh-q4_1.gguf',
+    sha256: 'fe32d8f5f578ffae197ff47a2e3851adc4b15ceafe1a2394245f40fe69d10a7d',
+    bytes: 1969088,
+    displayName: '多音字模型 mili-yomi-zh · Q4_1（推荐，体积小）',
+    purpose: '多音字读音与停顿，强烈建议下载（没有也能读，靠规则）',
+    required: true,
+    voiceId: 'yomi',
+    quant: 'q4_1',
+  ),
+  RemoteFile(
     remotePath: 'mili-tts-zh/mili-tts-zh-suqing-q8_0.gguf',
     localName: 'mili-tts-zh-suqing-q8_0.gguf',
     sha256: '37d2f9f1754fe12b677038dc17d2cbfef2ca4c29d0d1af244312efb31af5c8f0',
@@ -197,17 +208,6 @@ const modelFiles = [
     quant: 'f16',
   ),
   RemoteFile(
-    remotePath: 'mili-yomi-zh/mili-yomi-zh-q4_1.gguf',
-    localName: 'mili-yomi-zh-q4_1.gguf',
-    sha256: 'fe32d8f5f578ffae197ff47a2e3851adc4b15ceafe1a2394245f40fe69d10a7d',
-    bytes: 1969088,
-    displayName: '多音字模型 mili-yomi-zh · Q4_1（推荐，体积小）',
-    purpose: '多音字读音与停顿，强烈建议下载（没有也能读，靠规则）',
-    required: true,
-    voiceId: 'yomi',
-    quant: 'q4_1',
-  ),
-  RemoteFile(
     remotePath: 'mili-yomi-zh/mili-yomi-zh-q8_0.gguf',
     localName: 'mili-yomi-zh-q8_0.gguf',
     sha256: '3b0047ca00e52fbb7b19c74f8d8ccabff23720aa92dfbd1479df695614a54003',
@@ -236,6 +236,14 @@ const voiceNames = {
 /// Variant preference when several are downloaded.
 const quantPreference = ['q8_0', 'f16', 'q4_1'];
 const yomiQuantPreference = ['q8_0', 'q4_1'];
+
+/// Required minimal set first (yomi + recommended voice), optional
+/// variants after. modelFiles itself is ordered this way so the
+/// download page and download-all both process required files first.
+List<RemoteFile> get requiredFiles =>
+    modelFiles.where((f) => f.required).toList();
+List<RemoteFile> get optionalFiles =>
+    modelFiles.where((f) => !f.required).toList();
 
 List<RemoteFile> filesForVoice(String voiceId) =>
     modelFiles.where((f) => f.voiceId == voiceId).toList();
