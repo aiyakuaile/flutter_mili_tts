@@ -27,7 +27,7 @@ void main() {
       await store.downloadAll();
       expect(attempted, modelFiles.map((f) => f.localName).toList());
       expect(store.allDownloaded, isTrue);
-      expect(store.readyFor(voiceFiles.first), isTrue);
+      expect(store.readyForVoice('suqing'), isTrue);
       expect(store.summary, contains('全部下载完成'));
     });
 
@@ -57,7 +57,7 @@ void main() {
         () async {
       var downloads = 0;
       final store = DownloadStore(
-        checkFile: (f) async => f != yomiFile,
+        checkFile: (f) async => f.localName != 'mili-yomi-zh-q4_1.gguf',
         downloadFile: (f, onProgress) async => downloads++,
       );
       await store.init();
@@ -84,6 +84,57 @@ void main() {
     });
   });
 
+  group('model listing', () {
+    test('all 14 upstream runtime files listed with real metadata', () {
+      expect(modelFiles.length, 14);
+      expect(filesForVoice('suqing').length, 3);
+      expect(filesForVoice('linxi').length, 3);
+      expect(filesForVoice('luchuan').length, 3);
+      expect(filesForVoice('duo').length, 3);
+      expect(yomiFiles.length, 2);
+      for (final f in modelFiles) {
+        expect(f.bytes, greaterThan(1000000), reason: f.localName);
+        expect(f.sha256.length, 64, reason: f.localName);
+      }
+      expect(modelFiles.map((f) => f.localName).toSet().length, 14);
+    });
+
+    test('any variant makes voice ready; preference Q8_0 > F16 > Q4_1',
+        () async {
+      final downloaded = <String>{};
+      final store = DownloadStore(
+        checkFile: (f) async => downloaded.contains(f.localName),
+        downloadFile: (f, onProgress) async {},
+      );
+      await store.init();
+      expect(store.readyForVoice('suqing'), isFalse);
+      downloaded.add('mili-tts-zh-suqing-q4_1.gguf');
+      downloaded.add('mili-yomi-zh-q8_0.gguf');
+      final store2 = DownloadStore(
+        checkFile: (f) async => downloaded.contains(f.localName),
+        downloadFile: (f, onProgress) async {},
+      );
+      await store2.init();
+      expect(store2.readyForVoice('suqing'), isTrue);
+      expect(store2.bestVoiceFile('suqing')!.quant, 'q4_1');
+      expect(store2.bestYomiFile()!.quant, 'q8_0');
+      downloaded.add('mili-tts-zh-suqing-f16.gguf');
+      final store3 = DownloadStore(
+        checkFile: (f) async => downloaded.contains(f.localName),
+        downloadFile: (f, onProgress) async {},
+      );
+      await store3.init();
+      expect(store3.bestVoiceFile('suqing')!.quant, 'f16');
+      downloaded.add('mili-tts-zh-suqing-q8_0.gguf');
+      final store4 = DownloadStore(
+        checkFile: (f) async => downloaded.contains(f.localName),
+        downloadFile: (f, onProgress) async {},
+      );
+      await store4.init();
+      expect(store4.bestVoiceFile('suqing')!.quant, 'q8_0');
+    });
+  });
+
   testWidgets('demo page flips from 未下载 to ready after download-all, '
       'without restart', (tester) async {
     final store = DownloadStore(
@@ -102,7 +153,7 @@ void main() {
     // Go to downloads page and tap 全部下载.
     await tester.tap(find.text('下载'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('全部下载'));
+    await tester.tap(find.textContaining('全部下载（'));
     await tester.pumpAndSettle();
     expect(find.text('全部下载完成，校验通过'), findsOneWidget);
     expect(find.text('已全部下载'), findsOneWidget);
