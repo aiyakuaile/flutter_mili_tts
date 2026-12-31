@@ -51,9 +51,9 @@ class _HomePageState extends State<HomePage> {
   );
 
   int _tab = 0;
-  RemoteFile _voice = voiceFiles.first;
+  String _voiceId = 'suqing';
   MiliTts? _tts;
-  RemoteFile? _loadedVoice;
+  String? _loadedVoiceKey;
   bool _busy = false;
   bool _playing = false;
   String _status = '正在检查已下载的模型…';
@@ -108,7 +108,7 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
-  bool get _ready => _store.readyFor(_voice);
+  bool get _ready => _store.readyForVoice(_voiceId);
 
   Future<void> _synthesize() async {
     final text = _textController.text.trim();
@@ -125,10 +125,13 @@ class _HomePageState extends State<HomePage> {
       _status = '合成中…';
     });
     try {
-      if (_tts == null || _loadedVoice != _voice) {
+      final voiceFile = _store.bestVoiceFile(_voiceId)!;
+      final yomiFile = _store.bestYomiFile();
+      final loadKey = '${voiceFile.localName}|${yomiFile?.localName}';
+      if (_tts == null || _loadedVoiceKey != loadKey) {
         await _tts?.close();
-        _tts = await _files.openTts(_voice);
-        _loadedVoice = _voice;
+        _tts = await _files.openTts(voiceFile, yomiFile);
+        _loadedVoiceKey = loadKey;
       }
       final result = await _tts!.synthesize(text);
       _last = result;
@@ -196,7 +199,7 @@ class _HomePageState extends State<HomePage> {
             child: ListTile(
               leading: const Icon(Icons.info_outline),
               title: const Text('模型还没下载完'),
-              subtitle: const Text('一个音色约 4.8 MiB，多音字模型约 1.9 MiB'),
+              subtitle: const Text('任选一个音色的任一版本（Q8_0 约 4.8 MiB）加多音字模型即可'),
               trailing: TextButton(
                 onPressed: () => setState(() => _tab = 1),
                 child: const Text('去下载'),
@@ -207,12 +210,12 @@ class _HomePageState extends State<HomePage> {
         Wrap(
           spacing: 8,
           children: [
-            for (final voice in voiceFiles)
+            for (final id in voiceIds)
               ChoiceChip(
                 label: Text(
-                    '${voice.displayName}${_store.isDownloaded(voice) ? '' : '（未下载）'}'),
-                selected: _voice == voice,
-                onSelected: (_) => setState(() => _voice = voice),
+                    '${voiceNames[id]}${_store.voiceDownloaded(id) ? '' : '（未下载）'}'),
+                selected: _voiceId == id,
+                onSelected: (_) => setState(() => _voiceId = id),
               ),
           ],
         ),
@@ -317,7 +320,10 @@ class _HomePageState extends State<HomePage> {
                   : _store.downloadAll,
               child: Text(_store.downloadingAll
                   ? '下载中…'
-                  : (_store.allDownloaded ? '已全部下载' : '全部下载')),
+                  : (_store.allDownloaded
+                      ? '已全部下载'
+                      : '全部下载（${modelFiles.length} 个文件，约 '
+                          '${(modelFiles.fold<int>(0, (a, f) => a + f.bytes) / 1024 / 1024).toStringAsFixed(0)} MiB）')),
             ),
           ],
         ),
@@ -326,7 +332,19 @@ class _HomePageState extends State<HomePage> {
           Text(_store.summary!),
         ],
         const SizedBox(height: 8),
-        for (final f in modelFiles) _buildFileRow(f),
+        const Text(
+          '上游全部运行时模型：4 个音色模型 × 3 种量化 + 2 个多音字模型。'
+          '实际合成只需一个音色的任一版本 + 一个多音字模型（推荐 Q8_0 音色 + Q4_1 多音字）；'
+          '其余版本按需下载。base 训练底座与回放音频不是运行时模型，不在此列。',
+        ),
+        for (final id in [...voiceIds, 'yomi']) ...[
+          const SizedBox(height: 16),
+          Text(voiceNames[id]!,
+              style: const TextStyle(
+                  fontSize: 16, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          for (final f in filesForVoice(id)) _buildFileRow(f),
+        ],
       ],
     );
   }
