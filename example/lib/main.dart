@@ -443,9 +443,15 @@ class _HomePageState extends State<HomePage> {
               children: [
                 Expanded(
                   child: Text(
-                    state.error ??
-                        state.note ??
-                        (state.downloaded ? '已下载，校验通过' : '未下载'),
+                    // Status text derives from the settled state
+                    // first: a progress note must never claim
+                    // 已下载 while the row is still downloading.
+                    state.downloaded
+                        ? '已下载，校验通过'
+                        : (state.error ??
+                            (state.downloading
+                                ? (state.note ?? '下载中…')
+                                : '未下载')),
                     style: TextStyle(
                       color: state.error != null
                           ? Theme.of(context).colorScheme.error
@@ -453,15 +459,36 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                 ),
-                if (!state.downloaded)
+                // Single trailing rule for every row:
+                // downloaded => green check, downloading =>
+                // spinner + percent (never a 100% pill; at 100%
+                // the file is still verifying/saving),
+                // failed => retry, otherwise => download.
+                if (state.downloaded)
+                  const Icon(Icons.check_circle, color: Colors.green)
+                else if (state.downloading)
                   FilledButton.tonal(
-                    onPressed: state.downloading ? null : () => _store.download(f),
-                    child: Text(state.downloading
-                        ? '${(state.progress * 100).toStringAsFixed(0)}%'
-                        : (state.error != null ? '重试' : '下载')),
+                    onPressed: null,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(state.progress >= 1
+                            ? '校验中…'
+                            : '${(state.progress * 100).floor()}%'),
+                      ],
+                    ),
                   )
                 else
-                  const Icon(Icons.check_circle, color: Colors.green),
+                  FilledButton.tonal(
+                    onPressed: () => _store.download(f),
+                    child: Text(state.error != null ? '重试' : '下载'),
+                  ),
               ],
             ),
           ],
