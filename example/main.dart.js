@@ -24853,7 +24853,7 @@ _.d=d},
 apt:function apt(a){this.a=a},
 a5J(a,b){var s=0,r=A.L(t.cz),q,p
 var $async$a5J=A.M(function(c,d){if(c===1)return A.I(d,r)
-for(;;)switch(s){case 0:p=new A.Ju(A.n(t.S,t.bO),"https://aiyakuaile.github.io/flutter_mili_tts/v0.1.0")
+for(;;)switch(s){case 0:p=new A.Ju(A.n(t.S,t.bO),"https://aiyakuaile.github.io/flutter_mili_tts/v0.1.1")
 p.f=a
 p.r=b
 s=3
@@ -83822,7 +83822,7 @@ if(m.ax!=null)B.c.T(j,A.c([B.yV,B.U0,B.f2,m.a3H()],k))
 j.push(B.yV)
 k=m.c
 k.toString
-j.push(A.dI("\u63d2\u4ef6\u7248\u672c 0.1.0 \xb7 \u6a21\u578b kevinzhow/mili-tts v0.2.0 \xb7 Web \u5f15\u64ce\u7ecf GitHub Pages \u52a0\u8f7d\uff0c\u6a21\u578b\u4ece huggingface.co \u4e0b\u8f7d",l,l,l,A.S(k).ok.Q,l,l))
+j.push(A.dI("\u63d2\u4ef6\u7248\u672c 0.1.1 \xb7 \u6a21\u578b kevinzhow/mili-tts v0.2.0 \xb7 Web \u5f15\u64ce\u7ecf GitHub Pages \u52a0\u8f7d\uff0c\u6a21\u578b\u4ece huggingface.co \u4e0b\u8f7d",l,l,l,A.S(k).ok.Q,l,l))
 return A.avL(j,B.na)},
 a3H(){var s,r,q,p,o,n,m,l,k,j=this,i=null,h=j.ax.d
 if(h.length===0)return A.dI(j.ay,i,i,i,i,i,i)
