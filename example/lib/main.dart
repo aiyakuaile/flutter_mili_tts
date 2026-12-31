@@ -479,7 +479,7 @@ class _HomePageState extends State<HomePage> {
                         ),
                         const SizedBox(width: 6),
                         Text(state.progress >= 1
-                            ? '校验中…'
+                            ? (state.note ?? '校验中…')
                             : '${(state.progress * 100).floor()}%'),
                       ],
                     ),
